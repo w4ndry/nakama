@@ -11,7 +11,6 @@ import {
   session,
   shell,
 } from "electron";
-import { installCodeBrowserPanel } from "./code-browser.mjs";
 import {
   createAskAgain,
   createLocalSignIn,
@@ -487,6 +486,8 @@ export async function createWindow(url, { show = true, codeBrowser } = {}) {
   );
 
   if (codeBrowser) {
+    const { installCodeBrowserPanel } = await import("./code-browser.mjs");
+
     installCodeBrowserPanel(
       window,
       codeBrowser.child,
