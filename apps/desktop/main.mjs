@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { access, mkdir, open, rename } from "node:fs/promises";
+import { access, mkdir, open, rename, stat } from "node:fs/promises";
 import { delimiter, isAbsolute, join } from "node:path";
 import {
   app,
@@ -11,6 +11,7 @@ import {
   session,
   shell,
 } from "electron";
+import { installCodeBrowserPanel } from "./code-browser.mjs";
 import {
   createAskAgain,
   createLocalSignIn,
@@ -196,11 +197,33 @@ export function configureUpdates(
   return () => clearInterval(timer);
 }
 
-export async function startLocalServer(runtime, dataDir) {
+export async function startLocalServer(
+  runtime,
+  dataDir,
+  { loadSecretsKey = loadDesktopSecretsKey } = {}
+) {
   await mkdir(dataDir, { mode: 0o700, recursive: true });
-  const secretsKey = await loadDesktopSecretsKey();
+  const secretsKey = await loadSecretsKey();
   const log = await open(join(dataDir, "server.log"), "w", 0o600);
   const codeMode = await isCodeModeRuntime(runtime);
+
+  const executable = join(
+    runtime,
+    "bin",
+    process.platform === "win32" ? "agent-browser.exe" : "agent-browser"
+  );
+
+  const privateBrowser =
+    codeMode &&
+    (
+      await stat(executable).catch((error) => {
+        if (error.code !== "ENOENT") {
+          throw error;
+        }
+
+        return null;
+      })
+    )?.isFile();
 
   // NAKAMA_PYTHON_BIN survives on Windows so users whose Python is not on PATH
   // can point the server at it; the server still checks it against its allowlist.
@@ -226,6 +249,7 @@ export async function startLocalServer(runtime, dataDir) {
         NAKAMA_DESKTOP: "1",
         // The server signs the window in with no password only in Code mode.
         NAKAMA_DESKTOP_CODE_MODE: codeMode ? "1" : "0",
+        NAKAMA_DESKTOP_PRIVATE_BROWSER: privateBrowser ? "1" : "0",
         NAKAMA_DISABLE_FIX_PATH: "1",
         NAKAMA_HOST: "127.0.0.1",
         NAKAMA_PORT: "0",
@@ -305,7 +329,12 @@ export async function startLocalServer(runtime, dataDir) {
       child.on("message", onMessage);
     });
 
-    return { child, stop, url: url.replace(/\/$/, "") };
+    return {
+      child,
+      codeBrowser: privateBrowser ? { child, executable } : undefined,
+      stop,
+      url: url.replace(/\/$/, ""),
+    };
   } catch (error) {
     await stop();
     throw new Error(`${error.message}. See ${join(dataDir, "server.log")}`);
@@ -350,7 +379,7 @@ export const windowIcon = app.isPackaged
   ? undefined
   : join(import.meta.dirname, "../web/public/icons/icon-512-v2.png");
 
-export async function createWindow(url, { show = true } = {}) {
+export async function createWindow(url, { show = true, codeBrowser } = {}) {
   const origin = new URL(serverUrl(url)).origin;
 
   const window = new BrowserWindow({
@@ -363,6 +392,7 @@ export async function createWindow(url, { show = true } = {}) {
     title: "Nakama",
     ...windowFrame(),
     webPreferences: {
+      additionalArguments: codeBrowser ? ["--nakama-code-browser"] : [],
       contextIsolation: true,
       nodeIntegration: false,
       preload: join(import.meta.dirname, "preload.cjs"),
@@ -455,6 +485,15 @@ export async function createWindow(url, { show = true } = {}) {
       );
     }
   );
+
+  if (codeBrowser) {
+    installCodeBrowserPanel(
+      window,
+      codeBrowser.child,
+      origin,
+      codeBrowser.executable
+    );
+  }
 
   while (!window.isDestroyed()) {
     try {
@@ -601,7 +640,9 @@ if (!process.argv.includes("--smoke-test")) {
           userDataDir,
         });
 
-        const window = await createWindow(chatUrl);
+        const window = await createWindow(chatUrl, {
+          codeBrowser: localServer.codeBrowser,
+        });
 
         const askAgain = createAskAgain({
           chatUrl,
