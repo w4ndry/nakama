@@ -285,11 +285,16 @@ async function run() {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(preview.url)});
     input.dispatchEvent(new Event("input", { bubbles: true }));
   })()`);
-    await click("Explore codebase");
+    await page(`(() => {
+      const task = document.querySelector("textarea[aria-label='Task']");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(task, "Review the local preview");
+      task.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
     await page(
       "document.querySelector(\"button[aria-label='Start session']\").click()"
     );
     await waitFor(picture, 45_000);
+    assert.match(await page("location.pathname"), /^\/chat\//);
     await waitFor(() => toolResponses.has(1));
     toolResponses.get(1)();
     await waitFor(() => firstSnapshot);
@@ -323,7 +328,7 @@ async function run() {
     assert.match(finalSnapshot, /agent:u/);
     assert.equal(visits, 1);
     await page(
-      "document.querySelector(\"button[aria-label='Stop session']\").click()"
+      "document.querySelector(\"button[aria-label='Stop response']\").click()"
     );
     await waitFor(async () => !(await picture()));
     assert.equal(forbiddenRequests, 0);

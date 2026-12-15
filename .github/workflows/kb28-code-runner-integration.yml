@@ -30,7 +30,7 @@ jobs:
       - name: Build pinned private browser
         shell: bash
         run: |
-          git -C agent-browser apply --unidiff-zero "$PWD/apps/desktop/tests/fixtures/code-browser-pipes/agent-browser.patch"
+          git -C agent-browser apply --unidiff-zero "$PWD/apps/desktop/scripts/agent-browser-private-pipes.patch"
           cargo build --locked --manifest-path agent-browser/cli/Cargo.toml -j 3
       - name: Prepare Bun, Electron, and Chrome
         shell: pwsh
