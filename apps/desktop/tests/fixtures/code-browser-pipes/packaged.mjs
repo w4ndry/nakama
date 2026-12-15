@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -201,7 +207,7 @@ async function run() {
     );
 
     local = await startLocalServer(runtime, dataDir, {
-      environment,
+      environment: { ...environment, HOME: await realpath(root) },
       loadSecretsKey: () => randomBytes(32).toString("base64"),
     });
     await signWindowInToThisComputer({
@@ -250,7 +256,8 @@ async function run() {
     await mkdir(project);
     execFileSync("git", ["init", "-q", project]);
     await writeFile(join(project, "README.md"), "KB-28 packaged smoke");
-    await post("/v1/code/projects", { path: project });
+    const saved = await post("/v1/code/projects", { path: project });
+    assert.equal(saved.project.path, "~/project");
     assert.ok(local.codeBrowser);
     window = await createWindow(local.url + "/chat", {
       codeBrowser: local.codeBrowser,
