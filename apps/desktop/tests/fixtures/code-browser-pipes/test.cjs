@@ -58,17 +58,22 @@ async function inspectListeners(pid) {
       } | ForEach-Object { $_.ProcessId })
       $processIds += $children
     } while ($children.Count -gt 0)
-    $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-      Where-Object { $_.OwningProcess -in $processIds })
+    $connections = netstat.exe -ano -p tcp
+    if ($LASTEXITCODE -ne 0) { throw 'netstat failed' }
+    $listeners = @($connections | ForEach-Object {
+      if ($_ -match '^\\s*TCP\\s+\\S+\\s+\\S+\\s+LISTENING\\s+(\\d+)\\s*$') {
+        [int]$Matches[1]
+      }
+    } | Where-Object { $_ -in $processIds })
     [pscustomobject]@{
-      daemonListeners = @($listeners | Where-Object { $_.OwningProcess -eq $probe }).Count
-      browserListeners = @($listeners | Where-Object { $_.OwningProcess -ne $probe }).Count
+      daemonListeners = @($listeners | Where-Object { $_ -eq $probe }).Count
+      browserListeners = @($listeners | Where-Object { $_ -ne $probe }).Count
       chromeProcesses = @($all | Where-Object {
         $_.ParentProcessId -eq $probe -and $_.Name -eq 'chrome.exe'
       } | ForEach-Object { $_.ProcessId })
     } | ConvertTo-Json -Compress
   `;
-  const result = await exec("powershell.exe", ["-NoProfile", "-Command", script], { timeout: 12000 });
+  const result = await exec("powershell.exe", ["-NoProfile", "-Command", script], { timeout: 30000 });
   return JSON.parse(result.stdout.trim());
 }
 

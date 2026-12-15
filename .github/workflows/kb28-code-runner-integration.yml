@@ -52,14 +52,13 @@ jobs:
           "KB28_CHROME=$chrome" >> $env:GITHUB_ENV
           "KB28_AGENT_BROWSER=$driver" >> $env:GITHUB_ENV
           (Join-Path $probe 'node_modules\.bin') >> $env:GITHUB_PATH
-      - name: Test the real Code turn with private browser handoff
+      - name: Install locked workspace dependencies
         shell: pwsh
         timeout-minutes: 6
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           bun install --frozen-lockfile --ignore-scripts
-          bun test apps/server/src/http/routes/code-sessions.test.ts -t 'a real Code turn owns a private Electron preview'
       - name: Package Desktop Code mode with the pinned driver
         working-directory: apps/desktop
         shell: pwsh
@@ -83,3 +82,10 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           node -e 'const child = require("node:child_process").spawnSync(process.argv[1], ["--smoke-test"], { stdio: "inherit", timeout: 125000 }); if (child.error) throw child.error; process.exit(child.status ?? 1);' "$pwd/dist/electron/win-unpacked/Nakama.exe"
+      - name: Check the private driver has no TCP listeners
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          bun test apps/server/src/http/routes/code-sessions.test.ts -t 'a real Code turn owns a private Electron preview'
