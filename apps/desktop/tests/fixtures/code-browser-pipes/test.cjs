@@ -14,7 +14,8 @@ const executable = process.env.KB28_AGENT_BROWSER;
 assert.ok(["win32:x64", "darwin:arm64"].includes(process.platform + ":" + process.arch));
 assert.ok(executable && process.env.KB28_CHROME);
 const sessionId = process.env.KB28_CODE_SESSION_ID;
-assert.ok(sessionId);
+const stopMarker = process.env.KB28_CODE_STOP_MARKER;
+assert.ok(sessionId && stopMarker);
 const origin = join(__dirname, "panel.html");
 let userData;
 app.on("window-all-closed", () => {});
@@ -244,15 +245,19 @@ async function run(reason) {
     if (reason === "parent-eof") {
       await new Promise((resolve, reject) => { timeout = setTimeout(() => stop().then(resolve, reject), 50); });
     } else {
-      const parent = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-      try {
-        const lines = parent[Symbol.asyncIterator]();
-        console.log("KB28_HANDOFF_COMPLETE");
-        assert.deepEqual(await lines.next(), { done: false, value: "turn-aborted" });
-        await stop();
-      } finally {
-        parent.close();
+      console.log("KB28_HANDOFF_COMPLETE");
+      let confirmed = false;
+      for (let i = 0; i < 100; i++) {
+        try {
+          confirmed = (await readFile(stopMarker, "utf8")) === sessionId;
+          if (confirmed) break;
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+        }
+        await delay(100);
       }
+      assert.ok(confirmed, "The Code turn must abort before the fixture closes the browser");
+      await stop();
     }
     await assert.rejects(allowed.webContents.executeJavaScript(`fixture.frame(${JSON.stringify(sessionId)})`), /does not own/);
     await assert.rejects(readFile(screenshot), { code: "ENOENT" });

@@ -567,9 +567,15 @@ test.skipIf(!electron)(
       "../../../../desktop/tests/fixtures/code-browser-pipes/test.cjs"
     );
 
+    const stopMarker = path.join(folder, ".test-turn-aborted");
+
     const child = spawn(electron, [fixture], {
-      env: { ...process.env, KB28_CODE_SESSION_ID: sessionId },
-      stdio: ["pipe", "pipe", "inherit"],
+      env: {
+        ...process.env,
+        KB28_CODE_SESSION_ID: sessionId,
+        KB28_CODE_STOP_MARKER: stopMarker,
+      },
+      stdio: ["ignore", "pipe", "inherit"],
     });
 
     const lines = createInterface({ input: child.stdout });
@@ -601,7 +607,7 @@ test.skipIf(!electron)(
       await modelAborted.promise;
       await stream;
       expect(await isActive()).toBe(false);
-      child.stdin.end("turn-aborted\n");
+      writeFileSync(stopMarker, sessionId);
       expect(await exited).toBe(0);
     } finally {
       await scenario.call(`${turnRoute}/stop`, "POST");
