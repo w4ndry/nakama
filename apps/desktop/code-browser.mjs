@@ -421,10 +421,10 @@ function startPrivateBrowser(executable, url, id) {
     env: {
       ...env,
       AGENT_BROWSER_ARGS:
-        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp,--host-resolver-rules=MAP * ~NOTFOUND",
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp,--host-resolver-rules=MAP blocked.invalid ~NOTFOUND",
       AGENT_BROWSER_NO_WEBMCP: "1",
       AGENT_BROWSER_PROXY: "http://blocked.invalid:80",
-      AGENT_BROWSER_PROXY_BYPASS: `<-loopback>;${url.origin}`,
+      AGENT_BROWSER_PROXY_BYPASS: `<-loopback>;${url.host}`,
       AGENT_BROWSER_SOCKET_DIR: directory,
     },
     stdio: ["pipe", "pipe", "inherit"],
