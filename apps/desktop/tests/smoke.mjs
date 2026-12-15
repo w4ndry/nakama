@@ -14,6 +14,7 @@ import {
   nativeImage,
   nativeTheme,
 } from "electron";
+import { createCodeBrowser } from "../code-browser.mjs";
 import { runFirstRun } from "../first-run.mjs";
 import {
   configureUpdates,
@@ -33,9 +34,173 @@ const timeout = setTimeout(
   process.argv.includes("--runtime-test") ? 120_000 : 20_000
 );
 
+async function checkCodeBrowser() {
+  let unexpectedRequests = 0;
+
+  const otherOrigin = createServer((_request, response) => {
+    unexpectedRequests += 1;
+    response.end("Blocked fixture");
+  });
+
+  const fixture = createServer((_request, response) => {
+    response.setHeader("content-type", "text/html");
+    response.end('<!doctype html><input id="preview" value="agent:">');
+  });
+
+  for (const server of [fixture, otherOrigin]) {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  }
+
+  const url = `http://127.0.0.1:${fixture.address().port}`;
+  const forbidden = `http://127.0.0.1:${otherOrigin.address().port}`;
+  const window = new BrowserWindow({ height: 320, width: 520 });
+  let browser;
+  let expiring;
+
+  try {
+    await window.loadURL("about:blank");
+    const bounds = { x: 0, y: 0, width: 480, height: 280 };
+    await assert.rejects(
+      createCodeBrowser(window, { url: "https://example.com", bounds })
+    );
+    browser = await createCodeBrowser(window, { url, bounds });
+
+    const contents = await browser.runAgentAction(async (guest) => {
+      await guest.executeJavaScript(
+        'window.fixtureTab = "first"; document.querySelector("#preview").focus();'
+      );
+
+      const blocked = await guest.executeJavaScript(
+        `fetch(${JSON.stringify(forbidden)}, { mode: "no-cors" }).then(() => false, () => true)`
+      );
+
+      assert.equal(blocked, true);
+
+      return guest;
+    });
+
+    assert.equal(unexpectedRequests, 0);
+    assert.notEqual(contents.session, window.webContents.session);
+    assert.equal(window.contentView.children[0].webContents, contents);
+    assert.equal((await browser.captureFrame()).isEmpty(), false);
+    await contents.executeJavaScript(
+      'window.clicks = 0; document.addEventListener("click", () => window.clicks++);'
+    );
+
+    const click = () => {
+      for (const type of ["mouseDown", "mouseUp"]) {
+        contents.sendInputEvent({
+          type,
+          x: 25,
+          y: 15,
+          button: "left",
+          clickCount: 1,
+        });
+      }
+    };
+
+    contents.focus();
+    click();
+    contents.sendInputEvent({ type: "keyDown", keyCode: "X" });
+    contents.sendInputEvent({ type: "char", keyCode: "x" });
+    contents.sendInputEvent({ type: "keyUp", keyCode: "X" });
+
+    const { promise, resolve } = Promise.withResolvers();
+
+    const action = browser.runAgentAction(async (guest) => {
+      await promise;
+      await guest.executeJavaScript(
+        'document.querySelector("#preview").setSelectionRange(6, 6)'
+      );
+    });
+
+    const takeover = browser.takeControl();
+    assert.equal(window.contentView.children[0].webContents, contents);
+    await assert.rejects(browser.runAgentAction(() => assert.fail()));
+    resolve();
+    await action;
+    await takeover;
+    assert.equal(window.contentView.children[0].webContents, contents);
+    await assert.rejects(browser.runAgentAction(() => assert.fail()));
+    assert.deepEqual(
+      await contents.executeJavaScript(
+        '[window.clicks, document.querySelector("#preview").value]'
+      ),
+      [0, "agent:"]
+    );
+
+    const clicked = contents.executeJavaScript(
+      'new Promise(resolve => document.addEventListener("click", () => { document.querySelector("#preview").setSelectionRange(6, 6); resolve(); }, { once: true }))'
+    );
+
+    await contents.executeJavaScript("true");
+    click();
+    await clicked;
+    await contents.insertText("user");
+    browser.handBack();
+    assert.equal(window.contentView.children[0].webContents, contents);
+    assert.deepEqual(
+      await browser.runAgentAction((guest) =>
+        guest.executeJavaScript(
+          '[window.fixtureTab, window.clicks, document.querySelector("#preview").value]'
+        )
+      ),
+      ["first", 1, "agent:user"]
+    );
+
+    const { promise: stopped, resolve: finishAction } = Promise.withResolvers();
+    const { promise: started, resolve: markStarted } = Promise.withResolvers();
+
+    const pending = browser.runAgentAction(() => {
+      markStarted();
+
+      return stopped;
+    });
+
+    await started;
+    const transfer = assert.rejects(browser.takeControl());
+    await browser.close();
+    finishAction();
+    await pending;
+    await transfer;
+    assert.equal(contents.isDestroyed(), true);
+    await assert.rejects(browser.runAgentAction(() => assert.fail()));
+
+    expiring = await createCodeBrowser(window, {
+      url,
+      bounds,
+      lifetimeMs: 500,
+    });
+    const expiringContents = await expiring.runAgentAction((guest) => guest);
+    await expiring.takeControl();
+    await new Promise((resolve) => expiringContents.once("destroyed", resolve));
+    assert.equal(window.contentView.children.length, 0);
+    assert.throws(() => expiring.handBack());
+  } finally {
+    await expiring?.close();
+    await browser?.close();
+    window.destroy();
+    fixture.close();
+    otherOrigin.close();
+  }
+
+  console.log(
+    "Passed: isolated Code browser view, same-tab handoff, Stop, and timeout."
+  );
+}
+
 async function run() {
   app.setPath("userData", await mkdtemp(join(tmpdir(), "nakama-wrapper-")));
   await app.whenReady();
+  await checkCodeBrowser();
+
+  if (process.argv.includes("--code-browser-test")) {
+    clearTimeout(timeout);
+    app.exit(0);
+
+    return;
+  }
+
   const updater = new EventEmitter();
   let checks = 0;
   let choice = 1;
