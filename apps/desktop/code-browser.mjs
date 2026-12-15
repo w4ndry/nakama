@@ -203,6 +203,11 @@ export function installCodeBrowserPanel(window, child, origin, executable) {
 
 const PACKAGED_BROWSER_LIFETIME = 10 * 60 * 1000;
 
+// The first navigation launches Chrome and connects to its DevTools pipe.
+const BROWSER_STARTUP_TIMEOUT_MS = 35_000;
+
+const BROWSER_COMMAND_TIMEOUT_MS = 12_000;
+
 const MAX_REPLY_BYTES = 2 * 1024 * 1024;
 
 function startPrivateBrowser(executable, url, id) {
@@ -291,10 +296,15 @@ function startPrivateBrowser(executable, url, id) {
   async function command(action, fields = {}) {
     const requestId = String(++sequence);
 
-    const timeout = setTimeout(() => {
-      rejectPending(new Error("The browser did not respond in time."));
-      void close().catch(console.error);
-    }, 12_000);
+    const timeout = setTimeout(
+      () => {
+        rejectPending(new Error("The browser did not respond in time."));
+        void close().catch(console.error);
+      },
+      action === "navigate"
+        ? BROWSER_STARTUP_TIMEOUT_MS
+        : BROWSER_COMMAND_TIMEOUT_MS
+    );
 
     try {
       return await new Promise((resolve, reject) => {

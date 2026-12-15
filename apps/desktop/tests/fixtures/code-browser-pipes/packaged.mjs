@@ -34,8 +34,10 @@ async function run() {
     return { server, url: `http://127.0.0.1:${server.address().port}` };
   }
 
-  async function waitFor(check) {
-    for (let i = 0; i < 120; i++) {
+  async function waitFor(check, timeoutMs = 24_000) {
+    const until = Date.now() + timeoutMs;
+
+    while (Date.now() < until) {
       const result = await check();
 
       if (result) {
@@ -287,7 +289,7 @@ async function run() {
     await page(
       "document.querySelector(\"button[aria-label='Start session']\").click()"
     );
-    await waitFor(picture);
+    await waitFor(picture, 45_000);
     await waitFor(() => toolResponses.has(1));
     toolResponses.get(1)();
     await waitFor(() => firstSnapshot);
