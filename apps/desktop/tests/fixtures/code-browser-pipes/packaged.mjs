@@ -140,7 +140,13 @@ async function run() {
 
   let visits = 0;
 
-  const preview = await listen((_request, response) => {
+  const preview = await listen((request, response) => {
+    if (request.url !== "/") {
+      response.writeHead(404).end();
+
+      return;
+    }
+
     visits++;
     response.setHeader("content-type", "text/html");
     response.end(`<!doctype html><body style="margin:0">
@@ -148,6 +154,7 @@ async function run() {
     <strong id="state">agent:</strong><output id="blocked">Checking origin</output>
     <script>
       const entry = document.getElementById("entry");
+      entry.addEventListener("click", () => entry.setSelectionRange(entry.value.length, entry.value.length));
       entry.addEventListener("input", () => document.getElementById("state").textContent = entry.value);
       fetch(${JSON.stringify(forbidden.url)}, {mode:"no-cors"}).then(
         () => document.querySelector("#blocked").textContent = "Origin reached",
@@ -164,7 +171,37 @@ async function run() {
     await app.whenReady();
     assert.equal(app.isPackaged, true);
     const dataDir = join(root, "data");
+
+    const osVariables = new Set([
+      "APPDATA",
+      "COMSPEC",
+      "HOME",
+      "LOCALAPPDATA",
+      "LOGNAME",
+      "PATH",
+      "PATHEXT",
+      "PROGRAMDATA",
+      "PROGRAMFILES",
+      "PROGRAMFILES(X86)",
+      "SYSTEMDRIVE",
+      "SYSTEMROOT",
+      "TEMP",
+      "TMP",
+      "TMPDIR",
+      "USER",
+      "USERNAME",
+      "USERPROFILE",
+      "WINDIR",
+    ]);
+
+    const environment = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) =>
+        osVariables.has(key.toUpperCase())
+      )
+    );
+
     local = await startLocalServer(runtime, dataDir, {
+      environment,
       loadSecretsKey: () => randomBytes(32).toString("base64"),
     });
     await signWindowInToThisComputer({
@@ -188,13 +225,16 @@ async function run() {
         method: "POST",
       });
 
+      const result = await response.json();
       assert.ok(
         response.ok,
-        `${path} ${response.status}: ${await response.text()}`
+        `${path} ${response.status}: ${JSON.stringify(result)}`
       );
+
+      return result;
     }
 
-    await post("/v1/providers", {
+    const { provider } = await post("/v1/providers", {
       baseUrl: model.url + "/v1",
       customModels: [
         { default: true, id: "kb28-fixture", name: "KB28 fixture" },
@@ -203,6 +243,9 @@ async function run() {
       type: "openai_compatible",
       wireApi: "chat",
     });
+
+    await post(`/v1/providers/${provider.id}/default`, {});
+
     const project = join(root, "project");
     await mkdir(project);
     execFileSync("git", ["init", "-q", project]);

@@ -4,6 +4,10 @@ on:
   push:
     branches: [test/kb-28-code-runner-integration]
 
+concurrency:
+  group: kb28-code-runner-integration
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

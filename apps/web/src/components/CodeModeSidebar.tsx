@@ -510,6 +510,7 @@ function CodeModeSessionComposer({ project }: { project: CodeProject | null }) {
       turn.finished = true;
       turnRef.current = null;
       setBrowserId(undefined);
+      setFrame("");
       setRunning(false);
       setStopping(false);
     }

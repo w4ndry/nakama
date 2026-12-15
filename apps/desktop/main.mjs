@@ -200,7 +200,7 @@ export function configureUpdates(
 export async function startLocalServer(
   runtime,
   dataDir,
-  { loadSecretsKey = loadDesktopSecretsKey } = {}
+  { environment = process.env, loadSecretsKey = loadDesktopSecretsKey } = {}
 ) {
   await mkdir(dataDir, { mode: 0o700, recursive: true });
   const secretsKey = await loadSecretsKey();
@@ -228,7 +228,7 @@ export async function startLocalServer(
   // NAKAMA_PYTHON_BIN survives on Windows so users whose Python is not on PATH
   // can point the server at it; the server still checks it against its allowlist.
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(
+    Object.entries(environment).filter(
       ([key]) =>
         !key.startsWith("NAKAMA_") ||
         (process.platform === "win32" && key === "NAKAMA_PYTHON_BIN")
@@ -257,7 +257,7 @@ export async function startLocalServer(
         // A data restore must not move the log this process writes to.
         NAKAMA_SERVER_LOG: join(dataDir, "server.log"),
         NODE_ENV: "production",
-        PATH: `${join(runtime, "bin")}${delimiter}${process.env.PATH ?? ""}`,
+        PATH: `${join(runtime, "bin")}${delimiter}${environment.PATH ?? ""}`,
         PM2_HOME: join(dataDir, "pm2"),
       },
       serialization: "json",
