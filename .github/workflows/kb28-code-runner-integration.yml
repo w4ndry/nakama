@@ -1,0 +1,58 @@
+name: KB-28 Code runner integration
+
+on:
+  push:
+    branches: [test/kb-28-code-runner-integration]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: vercel-labs/agent-browser
+          ref: aff6125c023b810ea3f2e5deec5379e9a4270bdc
+          path: agent-browser
+          persist-credentials: false
+      - name: Build pinned private browser
+        shell: bash
+        run: |
+          git -C agent-browser apply --unidiff-zero "$PWD/apps/desktop/tests/fixtures/code-browser-pipes/agent-browser.patch"
+          cargo build --locked --manifest-path agent-browser/cli/Cargo.toml -j 3
+      - name: Prepare Bun, Electron, and Chrome
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $probe = Join-Path $env:RUNNER_TEMP 'kb28-runner'
+          npm install --prefix "$probe" --no-audit --no-fund --save-exact electron@45.2.1 bun@1.4.4
+          $electron = Join-Path $probe 'node_modules\electron\dist\electron.exe'
+          if (!(Test-Path $electron)) {
+            node (Join-Path $probe 'node_modules\electron\install.js')
+          }
+          $chrome = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'
+          $driver = Join-Path $pwd 'agent-browser\cli\target\debug\agent-browser.exe'
+          foreach ($binary in @($chrome, $electron, $driver)) {
+            if (!(Test-Path $binary)) { throw "Missing fixture binary $binary" }
+          }
+          "KB28_ELECTRON=$electron" >> $env:GITHUB_ENV
+          "KB28_CHROME=$chrome" >> $env:GITHUB_ENV
+          "KB28_AGENT_BROWSER=$driver" >> $env:GITHUB_ENV
+          (Join-Path $probe 'node_modules\.bin') >> $env:GITHUB_PATH
+      - name: Test the real Code turn with private browser handoff
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          bun install --frozen-lockfile --ignore-scripts
+          bun test apps/server/src/http/routes/code-sessions.test.ts -t 'a real Code turn owns a private Electron preview'

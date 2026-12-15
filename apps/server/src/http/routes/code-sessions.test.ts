@@ -10,6 +10,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
+import { spawn } from "node:child_process";
 import {
   type GenerateChatInput,
   getProfileSoulDir,
@@ -68,7 +70,11 @@ function tempRepo(): string {
   return folder;
 }
 
-async function createScenario() {
+async function createScenario({
+  onModelTurn,
+}: {
+  onModelTurn?: (signal: AbortSignal) => Promise<void>;
+} = {}) {
   const databaseAdapter = createInMemoryDatabaseAdapter();
 
   const agent = new AgentService(
@@ -98,7 +104,15 @@ async function createScenario() {
 
   let pendingToolCall: ToolCall | null = null;
 
-  const reply = (input: GenerateChatInput) => {
+  const reply = async (input: GenerateChatInput) => {
+    if (onModelTurn) {
+      if (!input.signal) {
+        throw new Error("The Code turn did not provide a cancellation signal");
+      }
+
+      await onModelTurn(input.signal);
+    }
+
     seenTools.push((input.tools ?? []).map((tool) => tool.name).sort());
 
     const toolCall = pendingToolCall;
@@ -106,10 +120,10 @@ async function createScenario() {
     pendingToolCall = null;
 
     if (!toolCall) {
-      return Promise.resolve(answer);
+      return answer;
     }
 
-    return Promise.resolve({
+    return {
       assistantMessage: {
         content: "",
         role: "assistant",
@@ -117,7 +131,7 @@ async function createScenario() {
       },
       content: "",
       toolCalls: [toolCall],
-    });
+    };
   };
 
   Object.assign(agent, {
@@ -490,3 +504,113 @@ describe("code sessions", () => {
     }
   });
 });
+
+const electron = process.env.KB28_ELECTRON;
+
+test.skipIf(!electron)(
+  "a real Code turn owns a private Electron preview and Stop closes it",
+  async () => {
+    if (!electron) {
+      throw new Error("Set KB28_ELECTRON to run the integration test");
+    }
+
+    const enteredModel = Promise.withResolvers<void>();
+    const modelAborted = Promise.withResolvers<void>();
+
+    const scenario = await createScenario({
+      onModelTurn(signal) {
+        enteredModel.resolve();
+
+        return new Promise((_, reject) => {
+          signal.addEventListener(
+            "abort",
+            () => {
+              modelAborted.resolve();
+              reject(signal.reason);
+            },
+            { once: true }
+          );
+        });
+      },
+    });
+
+    const folder = tempRepo();
+    await scenario.addProject(folder);
+    const sessionId = await scenario.createCodeSession(folder);
+    const turnRoute = `/v1/sessions/${sessionId}`;
+
+    const turn = await scenario.call(
+      `${turnRoute}/messages?stream=true`,
+      "POST",
+      {
+        message: "Review the local preview",
+      }
+    );
+
+    expect(turn.status).toBe(200);
+    const stream = turn.text();
+    await enteredModel.promise;
+
+    const isActive = async () => {
+      const response = await scenario.call(`${turnRoute}/status`);
+
+      expect(response.status).toBe(200);
+
+      // SAFETY: the session status route returns SessionStatusResponse.
+      return ((await response.json()) as { active: boolean }).active;
+    };
+
+    expect(await isActive()).toBe(true);
+
+    const fixture = path.resolve(
+      import.meta.dir,
+      "../../../../desktop/tests/fixtures/code-browser-pipes/test.cjs"
+    );
+
+    const child = spawn(electron, [fixture], {
+      env: { ...process.env, KB28_CODE_SESSION_ID: sessionId },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+
+    const lines = createInterface({ input: child.stdout });
+    const handoff = Promise.withResolvers<void>();
+    lines.on("line", (line) => {
+      console.log(line);
+
+      if (line === "KB28_HANDOFF_COMPLETE") {
+        handoff.resolve();
+      }
+    });
+
+    const exited = new Promise<number | null>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", resolve);
+    });
+
+    try {
+      await Promise.race([
+        handoff.promise,
+        exited.then((code) => {
+          throw new Error(`Electron exited before handoff (${code})`);
+        }),
+      ]);
+      expect(await isActive()).toBe(true);
+      expect((await scenario.call(`${turnRoute}/stop`, "POST")).status).toBe(
+        204
+      );
+      await modelAborted.promise;
+      await stream;
+      expect(await isActive()).toBe(false);
+      child.stdin.end("turn-aborted\n");
+      expect(await exited).toBe(0);
+    } finally {
+      await scenario.call(`${turnRoute}/stop`, "POST");
+      lines.close();
+
+      if (child.exitCode === null) {
+        child.kill();
+      }
+    }
+  },
+  110_000
+);

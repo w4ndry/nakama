@@ -1,0 +1,48 @@
+<!doctype html><meta charset="utf-8"><title>KB-28 live view fixture</title>
+<h1>Browser</h1>
+<button id="take">Take control</button><button id="back">Hand back to agent</button>
+<output id="state">Agent controls browser</output>
+<p><img alt="Live project preview" id="preview" width="560" tabindex="0"></p>
+<script>
+  const state = document.querySelector("#state");
+  const preview = document.querySelector("#preview");
+  const id = new URLSearchParams(location.search).get("session");
+  window.refresh = async function () {
+    preview.src = await fixture.frame(id);
+    await preview.decode();
+    return preview.naturalWidth;
+  };
+  let watching = false;
+  window.startWatching = () => {
+    watching = true;
+    const tick = async () => {
+      if (!watching) return;
+      try {
+        await window.refresh();
+      } catch (error) {
+        state.value = error.message;
+        watching = false;
+      }
+      if (watching) setTimeout(tick, 150);
+    };
+    void tick();
+  };
+  window.stopWatching = () => { watching = false; };
+  document.querySelector("#take").onclick = () => {
+    window.transfer = fixture.take(id).then(() => {
+      state.value = "You control browser";
+      preview.focus();
+    });
+  };
+  document.querySelector("#back").onclick = () => {
+    window.transfer = fixture.handBack(id).then(() => {
+      state.value = "Agent controls browser";
+    });
+  };
+  preview.onkeydown = (event) => {
+    if (event.key.length === 1) {
+      event.preventDefault();
+      window.typed = fixture.type(id, event.key).then(window.refresh);
+    }
+  };
+</script>
