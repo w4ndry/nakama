@@ -474,7 +474,9 @@ function CodeModeSessionComposer({ project }: { project: CodeProject | null }) {
     setBrowserError("");
 
     try {
-      const { sessionId } = await client.createCodeSession(project.path);
+      const { sessionId } = await client.createCodeSession(
+        project.absolutePath
+      );
 
       if (turn.stopRequested) {
         return;
