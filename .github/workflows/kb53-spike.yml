@@ -2,9 +2,6 @@ name: KB-53 Simulator keyboard and RSS
 on:
   push:
     branches: [codex/kb53-simulator-ci]
-concurrency:
-  group: kb53-simulator-spike
-  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
