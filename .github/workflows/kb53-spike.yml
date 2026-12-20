@@ -10,7 +10,7 @@ permissions:
 jobs:
   simulator:
     runs-on: xcode-27
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:

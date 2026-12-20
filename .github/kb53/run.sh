@@ -35,8 +35,8 @@ device_type=com.apple.CoreSimulator.SimDeviceType.iPhone-17e
 udid="$(xcrun simctl create 'KB53 disposable simulator' "$device_type" "$runtime")"
 printf '%s\n' "$udid" > device
 python3 limited.py 150 xcrun simctl bootstatus "$udid" -b > "$out/boot.log" 2>&1
-python3 limited.py 240 xcodebuild build -project Fixture.xcodeproj -scheme Fixture -derivedDataPath Build \
-  -destination "platform=iOS Simulator,id=$udid" CODE_SIGNING_ALLOWED=NO > "$out/build.log" 2>&1
+python3 limited.py 360 xcodebuild build -project Fixture.xcodeproj -scheme Fixture -derivedDataPath Build \
+  -destination "platform=iOS Simulator,id=$udid" CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO > "$out/build.log" 2>&1
 xcrun simctl install "$udid" Build/Build/Products/Debug-iphonesimulator/Fixture.app
 
 fetch_asset() {
