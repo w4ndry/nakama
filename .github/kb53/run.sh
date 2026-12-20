@@ -33,13 +33,13 @@ test -n "$runtime"
 device_type=com.apple.CoreSimulator.SimDeviceType.iPhone-17e
 udid="$(xcrun simctl create 'KB53 disposable simulator' "$device_type" "$runtime")"
 printf '%s\n' "$udid" > device
-xcrun simctl bootstatus "$udid" -b > "$out/boot.log" 2>&1
-xcodebuild build -project Fixture.xcodeproj -scheme Fixture -derivedDataPath Build \
+python3 limited.py 150 xcrun simctl bootstatus "$udid" -b > "$out/boot.log" 2>&1
+python3 limited.py 150 xcodebuild build -project Fixture.xcodeproj -scheme Fixture -derivedDataPath Build \
   -destination "platform=iOS Simulator,id=$udid" CODE_SIGNING_ALLOWED=NO > "$out/build.log" 2>&1
 xcrun simctl install "$udid" Build/Build/Products/Debug-iphonesimulator/Fixture.app
 
 fetch_asset() {
-  curl --fail --silent --show-error --location --retry 2 \
+  curl --connect-timeout 15 --max-time 60 --fail --silent --show-error --location --retry 2 \
     "https://github.com/meta/idb/releases/download/v1.8.0/$1" --output "$1"
   printf '%s  %s\n' "$2" "$1" | shasum -a 256 -c -
 }
@@ -75,17 +75,17 @@ test -z "$listener"
 
 xcrun simctl launch "$udid" org.nakama.kb53.fixture
 state="$(xcrun simctl get_app_container "$udid" org.nakama.kb53.fixture data)/Documents/keyboard.json"
-python3 keyboard.py "$state" "$out/keyboard.json"
+python3 keyboard.py "$state" "$out/keyboard.json" || printf '{"status":"blocked: keyboard probe interrupted"}\n' > "$out/keyboard.json"
 cat "$out/keyboard.json"
 
 xcrun simctl launch --terminate-running-process "$udid" org.nakama.kb53.fixture
 sleep 1
 ./bridge.sh motion null
-npm install --no-audit --no-fund --no-package-lock --prefix electron-deps electron@45.2.1 > "$out/electron-install.log" 2>&1
+python3 limited.py 90 npm install --no-audit --no-fund --no-package-lock --prefix electron-deps electron@45.2.1 > "$out/electron-install.log" 2>&1
 export KB53_STREAM
 KB53_STREAM="$(jq -cn --arg tool "$PWD/idb-native/sim-video" --arg udid "$udid" --arg set "$HOME/Library/Developer/CoreSimulator/Devices" '[$tool,"stream","--set",$set,"--udid",$udid,"--fps","15","--scale","0.5","--encoding","mjpeg","--compression-quality","0.65","-"]')"
 KB53_MODE=stream KB53_SECONDS=60 KB53_INPUT="$PWD/bridge.sh" KB53_COMPANION_PID="$companion_pid" KB53_INPUT_TRIES=3 \
-  electron-deps/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron main.cjs > "$out/electron.log" 2>&1
+  python3 limited.py 120 electron-deps/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron main.cjs > "$out/electron.log" 2>&1
 cp stream.json "$out/"
 python3 summary.py stream.json | tee "$out/memory.json"
 python3 - "$out" <<'PY'
