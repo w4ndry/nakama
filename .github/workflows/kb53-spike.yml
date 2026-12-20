@@ -1,0 +1,23 @@
+name: KB-53 Simulator keyboard and RSS
+on:
+  push:
+    branches: [codex/kb53-simulator-ci]
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test keyboard and peak RSS
+        run: bash .github/kb53/run.sh
+      - name: Keep measurements and setup logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kb53-results
+          path: ${{ runner.temp }}/kb53-results/
+          retention-days: 7
