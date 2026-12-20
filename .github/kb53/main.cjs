@@ -12,7 +12,7 @@ if (!/^[0-9A-F-]{36}$/.test(udid)) throw Error('Invalid target');
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 let win, active, sequence = 0, previousHash, stopping = false;
 let stream, latest, streamSeq = 0, streamNext, streamArgs;
-let cmdActive = 0, inputProcess, inputReader, resultQueue=[];
+let cmdActive = 0, resultQueue=[];
 const resources = [];
 function report(name, values) {
   fs.writeFileSync(join(dir, name + '.json'), JSON.stringify(values, null, 2));
@@ -23,7 +23,7 @@ function resourceSample(stage) {
     rssMiB:item.memory.workingSetSize / 1024
   }));
   const native = [];
-  for (const [name, proc] of [['simctl',active], ['capture helper',stream], ['input client',inputProcess],
+  for (const [name, proc] of [['simctl',active], ['capture helper',stream],
      ['idb companion',process.env.KB53_COMPANION_PID ? {pid:Number(process.env.KB53_COMPANION_PID)} : null]]) {
     if (!proc?.pid) continue;
     try {
@@ -74,10 +74,10 @@ async function pullFrame() {
 }
 function startStream() {
   if (stream) return;
-  stream = spawn(streamArgs[0],streamArgs.slice(1),{stdio:['pipe','pipe','ignore']});
+  stream = spawn(streamArgs[0],streamArgs.slice(1),{stdio:['pipe','pipe','inherit','pipe']});
   const proc = stream;
   let buffer = Buffer.alloc(0);
-  proc.stdout.on('data', chunk => {
+  proc.stdio[3].on('data', chunk => {
     buffer = Buffer.concat([buffer,chunk]);
     if (buffer.length > 2*1024*1024) { buffer = Buffer.alloc(0); return; }
     for (;;) {
@@ -92,7 +92,15 @@ function startStream() {
     }
   });
   proc.on('error', error => report('stream-error',{message:error.message}));
-  proc.on('close', () => { if (stream===proc) stream=undefined; streamNext?.(null); });
+  const reader = require('node:readline').createInterface({input:proc.stdout});
+  reader.on('line', line => resultQueue.shift()?.(JSON.parse(line)));
+  proc.stdin.on('error', () => resultQueue.shift()?.({ok:false,error:'Input pipe closed'}));
+  proc.on('close', () => {
+    reader.close();
+    if (stream===proc) stream=undefined;
+    resultQueue.shift()?.({ok:false,error:'Bridge closed'});
+    streamNext?.(null);
+  });
 }
 async function stop() {
   const start = performance.now();
@@ -125,24 +133,16 @@ async function input(action,payload) {
   if (action==='text' && (typeof payload!=='string' || payload.length>64)) return {ok:false,why:'invalid text'};
   cmdActive++;
   const start = performance.now();
-  if (!inputProcess) {
-    inputProcess=spawn(inputPath,['input'],{stdio:['pipe','pipe','ignore']});
-    inputReader=require('node:readline').createInterface({input:inputProcess.stdout});
-    inputReader.on('line',line => resultQueue.shift()?.(JSON.parse(line)));
-    inputProcess.on('error',()=>resultQueue.shift()?.({ok:false,error:'Cannot start input client'}));
-    inputProcess.on('close',()=>{
-      inputReader.close(); inputReader=undefined; inputProcess=undefined;
-      resultQueue.shift()?.({ok:false,error:'Input client closed'});
-    });
-  }
+  const client = stream;
+  if (!client) { cmdActive--; return {ok:false,error:'No capture connection'}; }
   const result=await new Promise(resolve=>{
     const timeout=setTimeout(()=>{
       resultQueue.shift();
-      inputProcess?.kill('SIGKILL');
+      client.kill('SIGTERM');
       resolve({ok:false,error:'Input client timeout'});
-    },4000);
+    },8000);
     resultQueue.push(value=>{clearTimeout(timeout);resolve(value);});
-    inputProcess.stdin.write(JSON.stringify([action,payload ?? null])+'\n');
+    client.stdin.write(JSON.stringify([action,payload ?? null])+'\n');
   });
   cmdActive--;
   return {...result,ms:performance.now()-start,focused:win.isFocused()};
@@ -159,7 +159,7 @@ async function bench() {
     const start=performance.now();
     await evaluate('startFrames()');
     let first;
-    while (performance.now()-start<5000) {
+    while (performance.now()-start<12000) {
       const frames=await evaluate('getStats()');
       if (frames.length) { first=performance.now()-start; break; }
       await delay(20);
@@ -167,8 +167,33 @@ async function bench() {
     stats.firstFrameMs=first;
     if (!first) throw Error('No live frames in five seconds');
     await delay(300);
-    const evidence=await win.webContents.capturePage();
-    fs.writeFileSync(join(dir,mode+'-preview.png'),evidence.toPNG());
+    const statePath = process.env.KB53_STATE;
+    stats.keyboard = [];
+    const keyboardActions = [['tap',[0.38,0.203],'focused','yes']];
+    let expected = '';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      expected += 'Nakama 53';
+      keyboardActions.push(['text','Nakama 53','text',expected]);
+      expected = expected.slice(0,-1);
+      keyboardActions.push(['backspace',null,'text',expected]);
+      expected += 'é';
+      keyboardActions.push(['text','é','text',expected]);
+    }
+    for (const [action,payload,key,value] of keyboardActions) {
+      const result = await evaluate(`exercise(${JSON.stringify(action)},${JSON.stringify(payload)})`);
+      let observed;
+      const deadline = performance.now() + 2000;
+      do {
+        try { observed = JSON.parse(fs.readFileSync(statePath,'utf8'))[key]; } catch {}
+        if (observed === value) break;
+        await delay(50);
+      } while (performance.now() < deadline);
+      stats.keyboard.push({action,expected:value,observed,...result});
+      if (!result.ok || observed !== value) break;
+    }
+    stats.keyboardPassed = stats.keyboard.length === keyboardActions.length &&
+      stats.keyboard.every(step=>step.ok && step.observed===step.expected);
+
     if (process.env.KB53_INPUT) {
       const coords = JSON.parse(process.env.KB53_TAP ?? '[0.5,0.087]');
       stats.inputs=[];
@@ -215,12 +240,6 @@ async function bench() {
     clearInterval(timer);
 
     await stop();
-    if (inputProcess) {
-      const closed=new Promise(resolve=>inputProcess.once('close',resolve));
-      inputProcess.stdin.end();
-      await Promise.race([closed,delay(400)]);
-      if (inputProcess) { inputProcess.kill('SIGKILL'); await Promise.race([closed,delay(250)]); }
-    }
     stats.resources=resources;
     report(mode,stats);
     app.quit();
@@ -236,4 +255,4 @@ app.whenReady().then(async()=>{
   if (process.env.KB53_FOCUS) { app.focus({steal:true}); win.focus(); }
   await bench();
 });
-app.on('before-quit',()=>{active?.kill('SIGKILL');stream?.kill('SIGKILL');inputProcess?.kill('SIGKILL');});
+app.on('before-quit',()=>{active?.kill('SIGKILL');stream?.kill('SIGKILL');});

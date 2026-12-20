@@ -30,18 +30,25 @@ async def main():
         expected = (root/"device").read_text().strip()
         if client.companion.udid != expected:
             raise RuntimeError("wrong simulator")
-        if sys.argv[1]=="stream":
-            async for frame in client.stream_video(None, 15, VideoFormat.MJPEG, 0.65, 0.50):
-                sys.stdout.buffer.write(frame)
-                sys.stdout.buffer.flush()
-        elif sys.argv[1]=="input":
-            while line:=await asyncio.to_thread(sys.stdin.readline):
-                try:
-                    action, payload = json.loads(line)
-                    await asyncio.wait_for(perform(client, action, payload), timeout=3)
-                    print('{"ok":true}', flush=True)
-                except Exception as error:
-                    print(json.dumps({"ok":False,"error":str(error)}),flush=True)
+        if sys.argv[1] == "combined":
+            async def frames():
+                with os.fdopen(3, "wb") as output:
+                    async for frame in client.stream_video(None, 12, VideoFormat.MJPEG, 0.55, 0.35):
+                        output.write(frame)
+                        output.flush()
+
+            async def commands():
+                while line := await asyncio.to_thread(sys.stdin.readline):
+                    try:
+                        action, payload = json.loads(line)
+                        await asyncio.wait_for(perform(client, action, payload), timeout=7)
+                        print('{"ok":true}', flush=True)
+                    except Exception as error:
+                        print(json.dumps({"ok":False,"error":str(error)}), flush=True)
+
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(frames())
+                tasks.create_task(commands())
         else:
             await asyncio.wait_for(perform(client,sys.argv[1],json.loads(sys.argv[2])),timeout=5)
 asyncio.run(main())

@@ -11,7 +11,7 @@ struct Screen: View {
     @State private var count = 0
     @State private var text = ""
     @FocusState private var entryFocused: Bool
-    @State private var animate = false
+    @State private var animate = true
     private func recordInput() {
         let state = ["focused": entryFocused ? "yes" : "no", "text": text]
         guard let data = try? JSONEncoder().encode(state) else { return }

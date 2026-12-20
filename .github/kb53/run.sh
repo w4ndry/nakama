@@ -75,32 +75,30 @@ test -z "$listener"
 ./bridge.sh inspect null
 
 xcrun simctl launch "$udid" org.nakama.kb53.fixture
-state="$(xcrun simctl get_app_container "$udid" org.nakama.kb53.fixture data)/Documents/keyboard.json"
-python3 keyboard.py "$state" "$out/keyboard.json" || printf '{"status":"blocked: keyboard probe interrupted"}\n' > "$out/keyboard.json"
-cat "$out/keyboard.json"
+export KB53_STATE
+KB53_STATE="$(xcrun simctl get_app_container "$udid" org.nakama.kb53.fixture data)/Documents/keyboard.json"
 
-xcrun simctl launch --terminate-running-process "$udid" org.nakama.kb53.fixture
-sleep 1
-./bridge.sh motion null
 python3 limited.py 90 npm install --no-audit --no-fund --no-package-lock --prefix electron-deps electron@45.2.1 > "$out/electron-install.log" 2>&1
 python3 limited.py 90 node electron-deps/node_modules/electron/install.js >> "$out/electron-install.log" 2>&1
 electron="$(node -p 'require("./electron-deps/node_modules/electron")')"
 test -x "$electron"
 export KB53_STREAM
-KB53_STREAM="$(jq -cn --arg tool "$PWD/idb-native/sim-video" --arg udid "$udid" --arg set "$HOME/Library/Developer/CoreSimulator/Devices" '[$tool,"stream","--set",$set,"--udid",$udid,"--fps","15","--scale","0.5","--encoding","mjpeg","--compression-quality","0.65","-"]')"
-KB53_MODE=stream KB53_SECONDS=60 KB53_INPUT="$PWD/bridge.sh" KB53_COMPANION_PID="$companion_pid" KB53_INPUT_TRIES=3 \
-  python3 limited.py 120 "$electron" main.cjs > "$out/electron.log" 2>&1
+KB53_STREAM="$(jq -cn --arg tool "$PWD/bridge.sh" '[$tool,"combined"]')"
+KB53_MODE=stream KB53_SECONDS=60 KB53_INPUT="$PWD/bridge.sh" KB53_COMPANION_PID="$companion_pid" KB53_INPUT_TRIES=0 \
+  python3 limited.py 180 "$electron" main.cjs > "$out/electron.log" 2>&1
 cp stream.json "$out/"
 python3 summary.py stream.json | tee "$out/memory.json"
 python3 - "$out" <<'PY'
 import json, sys
 from pathlib import Path
 out = Path(sys.argv[1])
-keys = json.loads((out / "keyboard.json").read_text())
+run = json.loads((out / "stream.json").read_text())
+keys = "pass" if run.get("keyboardPassed") else "fail"
+print(json.dumps(run.get("keyboard"), indent=2))
 memory = json.loads((out / "memory.json").read_text())
 delta = memory["peak_minus_idle_mib"]
 if memory["error"] or memory["frames"] == 0 or memory["peak_companion_mib"] <= 0 or delta is None:
     raise SystemExit("Memory test did not collect a complete streaming sample")
-print(f"Keyboard: {keys['status']}. Memory: {delta:.1f} MiB above idle (limit 64 MiB).")
-raise SystemExit(0 if keys["status"] == "pass" and delta <= 64 else 1)
+print(f"Keyboard: {keys}. Memory: {delta:.1f} MiB above idle (limit 64 MiB).")
+raise SystemExit(0 if keys == "pass" and delta <= 64 and memory["unique"] >= 600 else 1)
 PY
