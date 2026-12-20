@@ -7,6 +7,11 @@ out="$RUNNER_TEMP/kb53-results"
 mkdir -p "$out"
 cp -R "$source_dir"/. "$scratch/"
 cd "$scratch"
+(
+  cd native
+  CGO_ENABLED=0 go build -mod=mod -trimpath -ldflags "-s -w" -o ../bridge-native .
+) > "$out/native-build.log" 2>&1
+wc -c bridge-native | tee "$out/native-size.txt"
 udid=''
 companion_pid=''
 cleanup() {
@@ -47,11 +52,6 @@ fetch_asset() {
 fetch_asset idb-companion.macos-arm64.tar.gz 0c6712efea15926e163160bce2295c02a01dd26b2e488089536e2f18028c4c3a
 mkdir idb-native
 tar -xzf idb-companion.macos-arm64.tar.gz -C idb-native
-(
-  cd native
-  CGO_ENABLED=0 go build -mod=mod -trimpath -ldflags "-s -w" -o ../bridge-native .
-) > "$out/native-build.log" 2>&1
-wc -c bridge-native | tee "$out/native-size.txt"
 umask 077
 "$PWD/idb-native/idb_companion" --udid "$udid" --grpc-domain-sock "$PWD/companion.sock" \
   --idle-shutdown-time 600 --terminate-offline YES --log-level info > "$out/companion.log" 2>&1 &
