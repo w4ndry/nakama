@@ -30,11 +30,12 @@ fi
 
 runtime="$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable and (.identifier | contains("SimRuntime.iOS")))] | sort_by(.version | split(".") | map(tonumber)) | .[-1].identifier // empty')"
 test -n "$runtime"
+printf "Selected runtime: %s\n" "$runtime" | tee -a "$out/environment.txt"
 device_type=com.apple.CoreSimulator.SimDeviceType.iPhone-17e
 udid="$(xcrun simctl create 'KB53 disposable simulator' "$device_type" "$runtime")"
 printf '%s\n' "$udid" > device
 python3 limited.py 150 xcrun simctl bootstatus "$udid" -b > "$out/boot.log" 2>&1
-python3 limited.py 150 xcodebuild build -project Fixture.xcodeproj -scheme Fixture -derivedDataPath Build \
+python3 limited.py 240 xcodebuild build -project Fixture.xcodeproj -scheme Fixture -derivedDataPath Build \
   -destination "platform=iOS Simulator,id=$udid" CODE_SIGNING_ALLOWED=NO > "$out/build.log" 2>&1
 xcrun simctl install "$udid" Build/Build/Products/Debug-iphonesimulator/Fixture.app
 
@@ -82,10 +83,13 @@ xcrun simctl launch --terminate-running-process "$udid" org.nakama.kb53.fixture
 sleep 1
 ./bridge.sh motion null
 python3 limited.py 90 npm install --no-audit --no-fund --no-package-lock --prefix electron-deps electron@45.2.1 > "$out/electron-install.log" 2>&1
+python3 limited.py 90 node electron-deps/node_modules/electron/install.js >> "$out/electron-install.log" 2>&1
+electron="$(node -p 'require("./electron-deps/node_modules/electron")')"
+test -x "$electron"
 export KB53_STREAM
 KB53_STREAM="$(jq -cn --arg tool "$PWD/idb-native/sim-video" --arg udid "$udid" --arg set "$HOME/Library/Developer/CoreSimulator/Devices" '[$tool,"stream","--set",$set,"--udid",$udid,"--fps","15","--scale","0.5","--encoding","mjpeg","--compression-quality","0.65","-"]')"
 KB53_MODE=stream KB53_SECONDS=60 KB53_INPUT="$PWD/bridge.sh" KB53_COMPANION_PID="$companion_pid" KB53_INPUT_TRIES=3 \
-  python3 limited.py 120 electron-deps/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron main.cjs > "$out/electron.log" 2>&1
+  python3 limited.py 120 "$electron" main.cjs > "$out/electron.log" 2>&1
 cp stream.json "$out/"
 python3 summary.py stream.json | tee "$out/memory.json"
 python3 - "$out" <<'PY'
