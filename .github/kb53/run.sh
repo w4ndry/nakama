@@ -28,7 +28,7 @@ fi
   xcrun simctl list runtimes
 } | tee "$out/environment.txt"
 
-runtime="$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable and (.identifier | contains("SimRuntime.iOS")))] | sort_by(.version | split(".") | map(tonumber)) | .[-1].identifier // empty')"
+runtime="$(xcrun simctl list runtimes -j | jq -r '[.runtimes[] | select(.isAvailable and (.identifier | test("SimRuntime[.]iOS(-[0-9]+)+$")))] | sort_by(.version | split(".") | map(tonumber)) | .[-1].identifier // empty')"
 test -n "$runtime"
 printf "Selected runtime: %s\n" "$runtime" | tee -a "$out/environment.txt"
 device_type=com.apple.CoreSimulator.SimDeviceType.iPhone-17e
