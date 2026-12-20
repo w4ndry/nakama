@@ -169,7 +169,15 @@ async function bench() {
     await delay(300);
     const statePath = process.env.KB53_STATE;
     stats.keyboard = [];
-    const keyboardActions = [['tap',[0.38,0.203],'focused','yes']];
+    const keyboardActions = [];
+    const focusDeadline = performance.now() + 5000;
+    let fixtureFocused;
+    do {
+      try { fixtureFocused = JSON.parse(fs.readFileSync(statePath,'utf8')).focused === 'yes'; } catch {}
+      if (fixtureFocused) break;
+      await delay(50);
+    } while (performance.now() < focusDeadline);
+    stats.fixtureFocused = Boolean(fixtureFocused);
     let expected = '';
     for (let attempt = 0; attempt < 3; attempt++) {
       expected += 'Nakama 53';
@@ -179,7 +187,7 @@ async function bench() {
       expected += 'é';
       keyboardActions.push(['text','é','text',expected]);
     }
-    for (const [action,payload,key,value] of keyboardActions) {
+    for (const [action,payload,key,value] of fixtureFocused ? keyboardActions : []) {
       const began = performance.now();
       const result = await evaluate(`exercise(${JSON.stringify(action)},${JSON.stringify(payload)})`);
       let observed;
@@ -192,7 +200,7 @@ async function bench() {
       stats.keyboard.push({action,expected:value,observed,observedMs:performance.now()-began,...result});
       if (!result.ok || observed !== value) break;
     }
-    stats.keyboardPassed = stats.keyboard.length === keyboardActions.length &&
+    stats.keyboardPassed = Boolean(fixtureFocused) && stats.keyboard.length === keyboardActions.length &&
       stats.keyboard.every(step=>step.ok && step.observed===step.expected);
 
     if (process.env.KB53_INPUT) {

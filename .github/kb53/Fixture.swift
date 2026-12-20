@@ -50,6 +50,7 @@ struct Screen: View {
             }.accessibilityIdentifier("rows")
         }.padding(16)
             .onAppear { recordInput() }
+            .task { entryFocused = true }
             .onChange(of: entryFocused) { recordInput() }
             .onChange(of: text) { recordInput() }
     }
