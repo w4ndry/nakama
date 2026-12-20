@@ -180,6 +180,7 @@ async function bench() {
       keyboardActions.push(['text','é','text',expected]);
     }
     for (const [action,payload,key,value] of keyboardActions) {
+      const began = performance.now();
       const result = await evaluate(`exercise(${JSON.stringify(action)},${JSON.stringify(payload)})`);
       let observed;
       const deadline = performance.now() + 2000;
@@ -188,7 +189,7 @@ async function bench() {
         if (observed === value) break;
         await delay(50);
       } while (performance.now() < deadline);
-      stats.keyboard.push({action,expected:value,observed,...result});
+      stats.keyboard.push({action,expected:value,observed,observedMs:performance.now()-began,...result});
       if (!result.ok || observed !== value) break;
     }
     stats.keyboardPassed = stats.keyboard.length === keyboardActions.length &&

@@ -45,21 +45,13 @@ fetch_asset() {
   printf '%s  %s\n' "$2" "$1" | shasum -a 256 -c -
 }
 fetch_asset idb-companion.macos-arm64.tar.gz 0c6712efea15926e163160bce2295c02a01dd26b2e488089536e2f18028c4c3a
-fetch_asset idb-cli-1.8.0.arm64_tahoe.bottle.tar.gz 118a6f1e7c5e1a8f66ceeebcd2d958ff6c6a4de680d58f5a2303676391f68155
-mkdir idb-native idb-client
+mkdir idb-native
 tar -xzf idb-companion.macos-arm64.tar.gz -C idb-native
-tar -xzf idb-cli-1.8.0.arm64_tahoe.bottle.tar.gz -C idb-client
-export KB53_PYTHON
-KB53_PYTHON="$(command -v python3.15 || command -v python3)"
-cat > bridge.sh <<'BRIDGE'
-#!/bin/bash
-set -e
-root="$(cd "$(dirname "$0")" && pwd)"
-export PYTHONPATH="$root/idb-client/idb-cli/1.8.0/libexec/lib/python3.14/site-packages"
-export PYTHONDONTWRITEBYTECODE=1
-exec "$KB53_PYTHON" "$root/bridge.py" "$@"
-BRIDGE
-chmod +x bridge.sh
+(
+  cd native
+  CGO_ENABLED=0 go build -mod=mod -trimpath -ldflags "-s -w" -o ../bridge-native .
+) > "$out/native-build.log" 2>&1
+wc -c bridge-native | tee "$out/native-size.txt"
 umask 077
 "$PWD/idb-native/idb_companion" --udid "$udid" --grpc-domain-sock "$PWD/companion.sock" \
   --idle-shutdown-time 600 --terminate-offline YES --log-level info > "$out/companion.log" 2>&1 &
@@ -72,7 +64,7 @@ done
 test -S companion.sock
 listener="$(lsof -nP -a -p "$companion_pid" -iTCP -sTCP:LISTEN || true)"
 test -z "$listener"
-./bridge.sh inspect null
+./bridge-native inspect "$PWD/companion.sock" "$udid"
 
 xcrun simctl launch "$udid" org.nakama.kb53.fixture
 export KB53_STATE
@@ -83,8 +75,8 @@ python3 limited.py 90 node electron-deps/node_modules/electron/install.js >> "$o
 electron="$(node -p 'require("./electron-deps/node_modules/electron")')"
 test -x "$electron"
 export KB53_STREAM
-KB53_STREAM="$(jq -cn --arg tool "$PWD/bridge.sh" '[$tool,"combined"]')"
-KB53_MODE=stream KB53_SECONDS=60 KB53_INPUT="$PWD/bridge.sh" KB53_COMPANION_PID="$companion_pid" KB53_INPUT_TRIES=0 \
+KB53_STREAM="$(jq -cn --arg tool "$PWD/bridge-native" --arg socket "$PWD/companion.sock" --arg udid "$udid" '[$tool,"combined",$socket,$udid]')"
+KB53_MODE=stream KB53_SECONDS=60 KB53_INPUT="$PWD/bridge-native" KB53_COMPANION_PID="$companion_pid" KB53_INPUT_TRIES=0 \
   python3 limited.py 180 "$electron" main.cjs > "$out/electron.log" 2>&1
 cp stream.json "$out/"
 python3 summary.py stream.json | tee "$out/memory.json"
