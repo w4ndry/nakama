@@ -141,8 +141,8 @@ func commands(ctx context.Context, conn *grpc.ClientConn) error {
 }
 
 func run() error {
-    if len(os.Args)!=4 || (os.Args[1]!="combined" && os.Args[1]!="inspect") {
-        return errors.New("usage: bridge combined|inspect socket udid")
+    if len(os.Args)!=4 || (os.Args[1]!="combined" && os.Args[1]!="inspect" && os.Args[1]!="input") {
+        return errors.New("usage: bridge combined|inspect|input socket udid")
     }
     conn,err:=grpc.NewClient("unix://"+os.Args[2],grpc.WithTransportCredentials(insecure.NewCredentials()),
         grpc.WithDefaultCallOptions(grpc.ForceCodec(codec{}),grpc.MaxCallRecvMsgSize(2*1024*1024)))
@@ -157,6 +157,7 @@ func run() error {
     if err!=nil { return err }
     if !strings.EqualFold(string(field(field(reply,1),1)),os.Args[3]) { return errors.New("companion target mismatch") }
     if os.Args[1]=="inspect" { fmt.Println("Companion target verified"); return nil }
+    if os.Args[1]=="input" { return commands(ctx,conn) }
     output:=os.NewFile(3,"frames")
     if output==nil { return errors.New("missing frame pipe") }
     defer output.Close()
